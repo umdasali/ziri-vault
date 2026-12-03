@@ -77,6 +77,9 @@ object KeyManager {
         }
     }
 
+    /** Wrap an existing DEK under a passphrase (used for backups). */
+    fun wrapDek(dek: ByteArray, secret: CharArray): ByteArray = wrap(dek, secret, null)
+
     /** Re-wrap the same DEK under a new PIN, always with the current scheme (files don't need re-encryption). */
     fun changePin(oldPin: CharArray, newPin: CharArray, bundle: ByteArray): ByteArray {
         val dek = unlock(oldPin, bundle)

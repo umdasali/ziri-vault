@@ -35,7 +35,7 @@ private enum class Step { CURRENT, CHOOSE, NEW, CONFIRM }
  * must pass the "too easy to guess" check. Arrays are wiped as soon as they're no longer needed.
  */
 @Composable
-fun ChangePinScreen(store: VaultStore, onClose: () -> Unit, onChanged: () -> Unit, onWiped: () -> Unit) {
+fun ChangePinScreen(store: VaultStore, keepKind: Boolean = false, onClose: () -> Unit, onChanged: () -> Unit, onWiped: () -> Unit) {
     BackHandler(onBack = onClose)
     val currentKind = remember { store.credentialKind }
     var step by remember { mutableStateOf(Step.CURRENT) }
@@ -51,6 +51,7 @@ fun ChangePinScreen(store: VaultStore, onClose: () -> Unit, onChanged: () -> Uni
         is VaultWipedException -> { onWiped(); null }
         is WrongPinException -> "Wrong ${currentKind.noun}" + (store.attemptsLeftBeforeWipe()?.takeIf { it <= 3 }?.let { " — $it attempts left before the vault is erased" }
             ?: store.failedAttempts().let { if (it >= 5) " — wait ${store.lockoutRemainingMs() / 1000}s" else "" })
+        is com.kryptsafe.vault.CredentialClashException -> "That one can't be used. Choose a different one."
         is LockedOutException -> "Too many attempts. Wait ${e.remainingMs / 1000}s"
         is DeviceKeyLostException -> "This vault's key is missing on this phone, so it can't be opened."
         else -> "Something went wrong. Nothing was changed."
@@ -80,7 +81,7 @@ fun ChangePinScreen(store: VaultStore, onClose: () -> Unit, onChanged: () -> Uni
                             scope.launch {
                                 val r = withContext(Dispatchers.Default) { runCatching { store.verifyPin(pin) } }
                                 busy = false
-                                r.onSuccess { oldPin = pin.copyOf(); step = Step.CHOOSE }.onFailure { error = describe(it) }
+                                r.onSuccess { oldPin = pin.copyOf(); step = if (keepKind) Step.NEW else Step.CHOOSE }.onFailure { error = describe(it) }
                                 pin.fill('0')
                             }
                         }

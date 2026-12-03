@@ -42,6 +42,12 @@ fun SettingsScreen(
     onBiometricChange: (Boolean) -> Unit,
     onAutoLockChange: (Long) -> Unit,
     onChangePin: () -> Unit,
+    onBackup: (CharArray) -> Unit = {},
+    onRestore: (CharArray) -> Unit = {},
+    hiddenSession: Boolean = false,
+    hasHiddenVault: Boolean = false,
+    onCreateHidden: () -> Unit = {},
+    onRemoveHidden: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -50,6 +56,8 @@ fun SettingsScreen(
     var pickLock by remember { mutableStateOf(false) }
     var pickWipe by remember { mutableStateOf(false) }
     var confirmWipe by remember { mutableStateOf<Int?>(null) }
+    var confirmRemoveHidden by remember { mutableStateOf(false) }
+    var backupDialog by remember { mutableStateOf<Boolean?>(null) } // true = back up, false = restore
 
     Box(Modifier.fillMaxSize().background(Canvas)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -67,6 +75,7 @@ fun SettingsScreen(
                         title = "Change PIN or passphrase", subtitle = "Now: ${credentialKind.title}. Your files stay as they are.",
                         onClick = onChangePin,
                     ) { Chevron() }
+                    if (!hiddenSession) {
                     RowDivider()
                     SettingRow(
                         icon = { FingerprintGlyph(24.dp, Color.White) },
@@ -87,6 +96,7 @@ fun SettingsScreen(
                             ),
                         )
                     }
+                    }
                     RowDivider()
                     SettingRow(
                         icon = { ClockGlyph(22.dp, Color.White) },
@@ -96,6 +106,7 @@ fun SettingsScreen(
                         Text(AUTO_LOCK_OPTIONS.firstOrNull { it.first == autoLockMs }?.second?.removePrefix("After ") ?: "Custom", fontSize = 13.sp, color = TextSecondary)
                         Chevron()
                     }
+                    if (!hiddenSession) {
                     RowDivider()
                     SettingRow(
                         icon = { WarningGlyph(22.dp, if (wipeAfter > 0) Danger else Color.White) },
@@ -106,6 +117,39 @@ fun SettingsScreen(
                         Text(if (wipeAfter > 0) "$wipeAfter tries" else "Off", fontSize = 13.sp, color = if (wipeAfter > 0) Danger else TextSecondary)
                         Chevron()
                     }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(26.dp))
+            SectionLabel("Backup")
+            KsCard(Modifier.fillMaxWidth(), corner = 26.dp) {
+                Column {
+                    SettingRow(
+                        icon = { LockGlyph(22.dp, Color.White, hole = ChipBg) },
+                        title = "Back up this vault", subtitle = "Save one encrypted file with its own passphrase. Without that passphrase it is unreadable.",
+                        onClick = { backupDialog = true },
+                    ) { Chevron() }
+                    RowDivider()
+                    SettingRow(
+                        icon = { ClockGlyph(22.dp, Color.White) },
+                        title = "Restore from a backup", subtitle = "Adds the files from a backup to this vault. Nothing here is replaced.",
+                        onClick = { backupDialog = false },
+                    ) { Chevron() }
+                }
+            }
+
+            if (!hiddenSession) {
+                Spacer(Modifier.height(26.dp))
+                SectionLabel("Second vault")
+                KsCard(Modifier.fillMaxWidth(), corner = 26.dp) {
+                    SettingRow(
+                        icon = { LockGlyph(22.dp, Color.White, hole = ChipBg) },
+                        title = if (hasHiddenVault) "Second vault" else "Create a second vault",
+                        subtitle = if (hasHiddenVault) "Opens with its own ${credentialKind.noun}. Tap to remove it and everything in it."
+                        else "A separate vault that opens with a different ${credentialKind.noun} typed on the same lock screen.",
+                        onClick = { if (hasHiddenVault) confirmRemoveHidden = true else onCreateHidden() },
+                    ) { if (hasHiddenVault) Text("On", fontSize = 13.sp, color = TextSecondary) else Chevron() }
                 }
             }
 
@@ -161,6 +205,53 @@ fun SettingsScreen(
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = { pickWipe = false }) { Text("Cancel", color = TextSecondary) } },
+    )
+
+    backupDialog?.let { creating ->
+        var pass by remember { mutableStateOf("") }
+        var again by remember { mutableStateOf("") }
+        val problem = if (creating && pass.isNotEmpty()) com.kryptsafe.crypto.BackupCodec.passphraseProblem(pass.toCharArray()) else null
+        val ok = pass.isNotEmpty() && (!creating || (problem == null && pass == again))
+        @Composable fun field(v: String, set: (String) -> Unit, hint: String) = OutlinedTextField(
+            value = v, onValueChange = set, singleLine = true, placeholder = { Text(hint, color = TextSecondary) },
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+            textStyle = LocalTextStyle.current.copy(color = Color.White), shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.White, unfocusedBorderColor = Hairline, cursorColor = Color.White, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+        )
+        AlertDialog(
+            onDismissRequest = { backupDialog = null },
+            shape = RoundedCornerShape(28.dp), containerColor = CardBg,
+            title = { Text(if (creating) "Backup passphrase" else "Backup passphrase", fontWeight = FontWeight.Medium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (creating) "Choose a passphrase of at least 12 characters for this backup. It can be different from your unlock PIN. If you lose it, the backup can't be opened — not even by us."
+                        else "Enter the passphrase you chose when you made the backup.",
+                        fontSize = 13.sp, color = TextSecondary, lineHeight = 18.sp,
+                    )
+                    field(pass, { pass = it }, "Passphrase")
+                    if (creating) field(again, { again = it }, "Repeat passphrase")
+                    val msg = problem ?: if (creating && again.isNotEmpty() && again != pass) "They don't match." else null
+                    if (msg != null) Text(msg, color = Danger, fontSize = 12.5.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = ok, onClick = { val c = pass.toCharArray(); backupDialog = null; if (creating) onBackup(c) else onRestore(c) }) {
+                    Text(if (creating) "Choose location" else "Choose backup file", fontWeight = FontWeight.Medium)
+                }
+            },
+            dismissButton = { TextButton(onClick = { backupDialog = null }) { Text("Cancel", color = TextSecondary) } },
+        )
+    }
+
+    if (confirmRemoveHidden) AlertDialog(
+        onDismissRequest = { confirmRemoveHidden = false },
+        shape = RoundedCornerShape(28.dp), containerColor = CardBg,
+        title = { Text("Remove the second vault?", fontWeight = FontWeight.Medium) },
+        text = { Text("Everything stored in the second vault is permanently destroyed. Your main vault is not touched. This cannot be undone.", color = TextSecondary, lineHeight = 20.sp) },
+        confirmButton = { TextButton(onClick = { confirmRemoveHidden = false; onRemoveHidden() }) { Text("Remove", color = Danger, fontWeight = FontWeight.Medium) } },
+        dismissButton = { TextButton(onClick = { confirmRemoveHidden = false }) { Text("Cancel", color = TextSecondary) } },
     )
 
     confirmWipe?.let { n ->

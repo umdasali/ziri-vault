@@ -8,8 +8,12 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
+import com.kryptsafe.crypto.BackupCodec
 import com.kryptsafe.crypto.FileMeta
+import com.kryptsafe.crypto.TamperedFileException
+import com.kryptsafe.crypto.IndexCodec
 import com.kryptsafe.crypto.MediaKind
+import com.kryptsafe.crypto.VaultIndex
 import com.kryptsafe.crypto.VaultFormat
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -24,8 +28,10 @@ data class VaultItem(val id: String, val meta: FileMeta, val size: Long)
  * type and thumbnail are all stored inside encrypted data. Nothing is written to the gallery.
  */
 class VaultRepository(private val context: Context) {
-    private val itemsDir get() = File(context.filesDir, "vault/items").apply { mkdirs() }
-    private val thumbsDir get() = File(context.filesDir, "vault/thumbs").apply { mkdirs() }
+    private val root get() = Session.dir ?: error("Vault is locked")
+    private val itemsDir get() = File(root, "items").apply { mkdirs() }
+    private val thumbsDir get() = File(root, "thumbs").apply { mkdirs() }
+    private val indexFile get() = File(root, "index.bin")
 
     private fun key() = Session.masterKey ?: error("Vault is locked")
     private fun itemFile(id: String) = File(itemsDir, "$id.ksf")
@@ -50,6 +56,18 @@ class VaultRepository(private val context: Context) {
     private fun cleanStaleTemps() {
         val cutoff = System.currentTimeMillis() - 10 * 60 * 1000
         itemsDir.listFiles { f -> f.extension == "tmp" && f.lastModified() < cutoff }?.forEach { it.delete() }
+    }
+
+    /** Folder structure for the open vault. A missing or unreadable index just means "no folders yet". */
+    fun loadIndex(): VaultIndex =
+        runCatching { IndexCodec.open(indexFile.readBytes(), key()) }.getOrNull() ?: VaultIndex()
+
+    fun saveIndex(index: VaultIndex) {
+        val sealed = IndexCodec.seal(index, key())
+        val tmp = File(root, "index.bin.tmp")
+        tmp.writeBytes(sealed)
+        if (!tmp.renameTo(indexFile)) { indexFile.writeBytes(sealed); tmp.delete() }
+        indexFile.setLastModified(0)
     }
 
     fun openReader(id: String) = VaultFormat.Reader(itemFile(id), key())
@@ -82,6 +100,54 @@ class VaultRepository(private val context: Context) {
             f.delete()
         }
         ThumbCache.remove(id)
+    }
+
+    /** Writes an encrypted backup (.kvb) of this vault. Returns the number of items included. */
+    fun backup(out: OutputStream, passphrase: CharArray, progress: (Int, Int) -> Unit = { _, _ -> }): Int {
+        val items = (itemsDir.listFiles { f -> f.extension == "ksf" } ?: emptyArray()).filter { runCatching { VaultFormat.Reader(it, key()).close() }.isSuccess }
+        val entries = mutableListOf<BackupCodec.Entry>()
+        if (indexFile.exists()) entries += BackupCodec.Entry(BackupCodec.KIND_INDEX, "index", indexFile)
+        items.forEach { entries += BackupCodec.Entry(BackupCodec.KIND_ITEM, it.nameWithoutExtension, it) }
+        items.forEach { f -> thumbFile(f.nameWithoutExtension).takeIf { it.exists() }?.let { entries += BackupCodec.Entry(BackupCodec.KIND_THUMB, f.nameWithoutExtension, it) } }
+        BackupCodec.write(out, key(), passphrase, entries) { progress(it, entries.size) }
+        return items.size
+    }
+
+    class Restored(val count: Int, val idMap: Map<String, String>, val index: VaultIndex?)
+
+    /** Re-encrypts everything from a backup into this vault under the current key, with fresh ids. Nothing existing is touched. */
+    fun restore(input: InputStream, passphrase: CharArray, progress: (Int) -> Unit = {}): Restored {
+        val idMap = mutableMapOf<String, String>()
+        var backupIndex: VaultIndex? = null
+        val tmpDir = File(context.cacheDir, "restore-tmp").apply { deleteRecursively(); mkdirs() }
+        try {
+            BackupCodec.read(input, passphrase, tmpDir) { dek, kind, id, file ->
+                when (kind) {
+                    BackupCodec.KIND_INDEX -> backupIndex = runCatching { IndexCodec.open(file.readBytes(), dek) }.getOrNull()
+                    BackupCodec.KIND_ITEM -> {
+                        val newId = UUID.randomUUID().toString()
+                        val tmp = File(itemsDir, "$newId.tmp")
+                        try {
+                            VaultFormat.Reader(file, dek).use { r ->
+                                r.openStream().use { inp -> tmp.outputStream().buffered().use { VaultFormat.encrypt(inp, it, r.meta, key()) } }
+                            }
+                            if (!tmp.renameTo(itemFile(newId))) error("Cannot store item")
+                            itemFile(newId).setLastModified(0)
+                            idMap[id] = newId; progress(idMap.size)
+                        } catch (e: Throwable) { tmp.delete(); itemFile(newId).delete(); if (e is java.io.IOException || e is TamperedFileException) Unit else throw e }
+                    }
+                    BackupCodec.KIND_THUMB -> idMap[id]?.let { newId ->
+                        runCatching {
+                            VaultFormat.Reader(file, dek).use { r ->
+                                r.openStream().use { inp -> thumbFile(newId).outputStream().buffered().use { VaultFormat.encrypt(inp, it, r.meta, key()) } }
+                            }
+                            thumbFile(newId).setLastModified(0)
+                        }.onFailure { thumbFile(newId).delete() }
+                    }
+                }
+            }
+        } finally { tmpDir.deleteRecursively() }
+        return Restored(idMap.size, idMap, backupIndex)
     }
 
     fun exportTo(id: String, out: OutputStream) {

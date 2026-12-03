@@ -56,6 +56,17 @@ class MainActivity : FragmentActivity() {
         if (tree != null && pendingExportIds.isNotEmpty()) vm.export(pendingExportIds, tree)
         pendingExportIds = emptySet()
     }
+    private var pendingBackupPass: CharArray? = null
+    private val backupTarget = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        externalUi = false
+        val p = pendingBackupPass; pendingBackupPass = null
+        if (uri != null && p != null) vm.backupTo(uri, p) else p?.fill('0')
+    }
+    private val restoreSource = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        externalUi = false
+        val p = pendingBackupPass; pendingBackupPass = null
+        if (uri != null && p != null) vm.restoreFrom(uri, p) else p?.fill('0')
+    }
     private val deleteRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         externalUi = false
         vm.message = if (r.resultCode == Activity.RESULT_OK) "Originals deleted from gallery" else "Originals kept in gallery"
@@ -138,6 +149,8 @@ class MainActivity : FragmentActivity() {
                     var textItem by remember { mutableStateOf<com.kryptsafe.vault.VaultItem?>(null) }
                     var showSettings by remember { mutableStateOf(false) }
                     var showChangePin by remember { mutableStateOf(false) }
+                    var showHiddenSetup by remember { mutableStateOf(false) }
+                    var hasHidden by remember { mutableStateOf(store.hasHiddenVault) }
                     var autoLock by remember { mutableLongStateOf(store.autoLockMs) }
                     var wipeAfter by remember { mutableIntStateOf(store.wipeAfter) }
                     var credKind by remember { mutableStateOf(store.credentialKind) }
@@ -170,6 +183,15 @@ class MainActivity : FragmentActivity() {
                         onExport = { ids -> pendingExportIds = ids; externalUi = true; folderPicker.launch(null) },
                         onOpenSettings = { showSettings = true },
                         onLock = ::lockVault,
+                        folders = vm.folders,
+                        assign = vm.assign,
+                        currentFolder = vm.currentFolder,
+                        onSelectFolder = { vm.currentFolder = it },
+                        folderNameProblem = vm::folderNameProblem,
+                        onCreateFolder = vm::createFolder,
+                        onRenameFolder = vm::renameFolder,
+                        onDeleteFolder = vm::deleteFolder,
+                        onMove = { ids, f -> vm.moveItems(ids, f) },
                     )
                     viewerId?.let { id ->
                         val images = vm.items.filter { it.meta.kind == MediaKind.IMAGE }
@@ -194,9 +216,19 @@ class MainActivity : FragmentActivity() {
                         },
                         onAutoLockChange = { ms -> autoLock = ms; store.autoLockMs = ms },
                         onChangePin = { showChangePin = true },
+                        onBackup = { pass ->
+                            pendingBackupPass = pass; externalUi = true
+                            backupTarget.launch("kryptsafe-backup-" + java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date()) + ".kvb")
+                        },
+                        onRestore = { pass -> pendingBackupPass = pass; externalUi = true; restoreSource.launch(arrayOf("*/*")) },
+                        hiddenSession = Session.hidden,
+                        hasHiddenVault = hasHidden,
+                        onCreateHidden = { showHiddenSetup = true },
+                        onRemoveHidden = { store.deleteHiddenVault(); hasHidden = false; vm.message = "Second vault removed" },
                         onClose = { showSettings = false },
                     )
-                    if (showChangePin) ChangePinScreen(store, onClose = { showChangePin = false }, onChanged = { showChangePin = false; credKind = store.credentialKind; vm.message = "Unlock method updated" }, onWiped = ::onVaultWiped)
+                    if (showHiddenSetup) HiddenVaultScreen(store, credKind, onClose = { showHiddenSetup = false }, onCreated = { showHiddenSetup = false; hasHidden = true; vm.message = "Second vault created. Type its ${credKind.noun} on the lock screen to open it." })
+                    if (showChangePin) ChangePinScreen(store, keepKind = Session.hidden, onClose = { showChangePin = false }, onChanged = { showChangePin = false; credKind = store.credentialKind; vm.message = "Unlock method updated" }, onWiped = ::onVaultWiped)
                     if (vm.deletable.isNotEmpty() && vm.busyMessage == null) AlertDialog(
                         onDismissRequest = { vm.deletable = emptyList() },
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
@@ -207,6 +239,10 @@ class MainActivity : FragmentActivity() {
                         dismissButton = { TextButton(onClick = { vm.deletable = emptyList() }) { Text("Keep", color = com.kryptsafe.ui.theme.TextSecondary) } },
                     )
                 } else {
+                    // A vault that exists must never show the setup flow (auto-lock right after first setup used to leave it there).
+                    LaunchedEffect(Unit) {
+                        if (store.isSetUp && mode != AuthMode.UNLOCK) { firstPin?.fill('0'); firstPin = null; error = null; mode = AuthMode.UNLOCK }
+                    }
                     // Auto-prompt biometrics when the lock screen appears.
                     LaunchedEffect(mode, bioEnabled) {
                         if (mode == AuthMode.UNLOCK && bioEnabled && bio.isAvailable()) tryBiometric { error = it }
@@ -283,7 +319,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun tryBiometric(onError: (String?) -> Unit) =
-        bio.unlock({ key -> Session.open(key); unlocked = true }, { msg -> onError(msg.ifBlank { null }) })
+        bio.unlock({ key -> store.openMainWithKey(key); unlocked = true }, { msg -> onError(msg.ifBlank { null }) })
 
     /** The opt-in erase limit was hit: everything is already destroyed; restart into first-time setup. */
     private fun onVaultWiped() {
