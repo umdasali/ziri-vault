@@ -283,7 +283,7 @@ class MainActivity : FragmentActivity() {
                                         result.onSuccess { store.correctKind(kind); unlocked = true }.onFailure { e ->
                                             if (e is com.kryptsafe.vault.VaultWipedException) { onVaultWiped(); return@onFailure }
                                             error = when (e) {
-                                                is WrongPinException -> "Wrong ${kind.noun}" + (store.attemptsLeftBeforeWipe()?.takeIf { it <= 3 }?.let { " — $it attempts left before the vault is erased" }
+                                                is WrongPinException -> "Wrong ${kind.noun}" + (store.attemptsLeftBeforeWipe()?.takeIf { it <= 3 }?.let { " — $it ${if (it == 1) "attempt" else "attempts"} left before the vault is erased" }
                                                     ?: store.failedAttempts().let { if (it >= 5) " — wait ${store.lockoutRemainingMs() / 1000}s" else "" })
                                                 is LockedOutException -> "Too many attempts. Wait ${e.remainingMs / 1000}s"
                                                 is com.kryptsafe.vault.DeviceKeyLostException -> "This vault's key is missing on this phone, so it can't be opened."

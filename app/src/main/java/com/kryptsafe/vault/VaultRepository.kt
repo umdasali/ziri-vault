@@ -134,7 +134,7 @@ class VaultRepository(private val context: Context) {
                             if (!tmp.renameTo(itemFile(newId))) error("Cannot store item")
                             itemFile(newId).setLastModified(0)
                             idMap[id] = newId; progress(idMap.size)
-                        } catch (e: Throwable) { tmp.delete(); itemFile(newId).delete(); if (e is java.io.IOException || e is TamperedFileException) Unit else throw e }
+                        } catch (e: Throwable) { tmp.delete(); itemFile(newId).delete(); throw e }
                     }
                     BackupCodec.KIND_THUMB -> idMap[id]?.let { newId ->
                         runCatching {
@@ -146,6 +146,11 @@ class VaultRepository(private val context: Context) {
                     }
                 }
             }
+        } catch (e: Throwable) {
+            // The backup's integrity seal is only checked at the very end, so anything imported
+            // before a failure is untrusted: undo it so a failed restore changes nothing.
+            idMap.values.forEach { runCatching { delete(it) } }
+            throw e
         } finally { tmpDir.deleteRecursively() }
         return Restored(idMap.size, idMap, backupIndex)
     }

@@ -49,7 +49,7 @@ fun ChangePinScreen(store: VaultStore, keepKind: Boolean = false, onClose: () ->
 
     fun describe(e: Throwable): String? = when (e) {
         is VaultWipedException -> { onWiped(); null }
-        is WrongPinException -> "Wrong ${currentKind.noun}" + (store.attemptsLeftBeforeWipe()?.takeIf { it <= 3 }?.let { " — $it attempts left before the vault is erased" }
+        is WrongPinException -> "Wrong ${currentKind.noun}" + (store.attemptsLeftBeforeWipe()?.takeIf { it <= 3 }?.let { " — $it ${if (it == 1) "attempt" else "attempts"} left before the vault is erased" }
             ?: store.failedAttempts().let { if (it >= 5) " — wait ${store.lockoutRemainingMs() / 1000}s" else "" })
         is com.kryptsafe.vault.CredentialClashException -> "That one can't be used. Choose a different one."
         is LockedOutException -> "Too many attempts. Wait ${e.remainingMs / 1000}s"

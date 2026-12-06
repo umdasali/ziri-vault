@@ -34,9 +34,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun publish(i: VaultIndex) { index = i; folders = i.folders; assign = i.assign }
 
+    /** True once the index has been read from disk this session; after that the in-memory copy is the source of truth. */
+    private var indexLoaded = false
+
     private fun updateIndex(change: (VaultIndex) -> VaultIndex) {
-        val next = synchronized(indexLock) { change(index).also { publish(it) } }
-        viewModelScope.launch(Dispatchers.IO) { runCatching { synchronized(indexLock) { repo.saveIndex(next) } } }
+        synchronized(indexLock) { publish(change(index)) }
+        // Always persist the newest state, so overlapping saves can never write an older copy last.
+        viewModelScope.launch(Dispatchers.IO) { runCatching { synchronized(indexLock) { repo.saveIndex(index) } } }
     }
 
     /** Returns a user-facing reason the name can't be used, or null if it can. */
@@ -63,16 +67,18 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     fun moveItems(ids: Collection<String>, folderId: String?) = updateIndex { it.moved(ids, folderId) }
 
     fun refresh() = viewModelScope.launch {
+        val needLoad = !indexLoaded
         val (list, idx) = withContext(Dispatchers.IO) {
             val l = runCatching { repo.list() }.getOrDefault(emptyList())
-            l to runCatching { repo.loadIndex() }.getOrDefault(VaultIndex())
+            l to (if (needLoad) runCatching { repo.loadIndex() }.getOrDefault(VaultIndex()) else null)
         }
         items = list
-        publish(idx.pruned(list.map { it.id }.toSet()))
+        if (idx != null) { indexLoaded = true; synchronized(indexLock) { publish(idx) } }
+        synchronized(indexLock) { publish(index.pruned(list.map { it.id }.toSet())) }
         if (currentFolder != null && folders.none { it.id == currentFolder }) currentFolder = null
     }
 
-    fun clear() { items = emptyList(); deletable = emptyList(); publish(VaultIndex()); currentFolder = null }
+    fun clear() { items = emptyList(); deletable = emptyList(); synchronized(indexLock) { publish(VaultIndex()) }; indexLoaded = false; currentFolder = null }
 
     fun import(uris: List<Uri>) {
         if (uris.isEmpty()) return
