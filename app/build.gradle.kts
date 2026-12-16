@@ -11,8 +11,8 @@ android {
         applicationId = "com.kryptsafe"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.1.1"
+        versionCode = 7
+        versionName = "1.1.2"
         // VLC ships big native libs per CPU; real phones are arm64/armv7, so don't bundle x86.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -41,7 +41,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
     // Compatibility engine for formats ExoPlayer cannot play (AVI, WMV, MPEG, RMVB, ...).
-    implementation("org.videolan.android:libvlc-all:3.6.0")
+    implementation("org.videolan.android:libvlc-all:3.6.5")
     implementation("dev.chrisbanes.haze:haze:1.7.3")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.core:core-splashscreen:1.0.1")
