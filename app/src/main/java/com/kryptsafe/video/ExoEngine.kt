@@ -53,7 +53,13 @@ class ExoEngine(
                 if (player.duration > 0) state.durationMs = player.duration
             }
             override fun onVideoSizeChanged(v: VideoSize) { state.videoWidth = v.width; state.videoHeight = v.height }
-            override fun onTracksChanged(t: Tracks) { tracks = t; refreshTracks() }
+            override fun onTracksChanged(t: Tracks) {
+                tracks = t; refreshTracks()
+                // ExoPlayer happily plays just the audio (or nothing) when the device has no decoder for the video track,
+                // which looks like a black screen. Treat that as unplayable so the compatibility engine takes over.
+                val video = t.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                if (video.isNotEmpty() && video.none { it.isSupported }) onUnplayable("VIDEO_FORMAT_UNSUPPORTED")
+            }
             override fun onPlayerError(e: PlaybackException) { onUnplayable(e.errorCodeName) }
         })
     }

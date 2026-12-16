@@ -202,7 +202,7 @@ fun VideoPlayerScreen(videos: List<VaultItem>, startId: String, vm: VaultViewMod
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(item.meta.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (st.videoWidth > 0) Text("${st.videoWidth}×${st.videoHeight}  ·  ${if (videos.size > 1) "${index + 1} of ${videos.size}  ·  " else ""}${engine.kind.label}", fontSize = 12.sp, color = TextSecondary, lineHeight = 16.sp)
+                            if (st.videoWidth > 0) Text("${if (videos.size > 1) "${index + 1} of ${videos.size} · " else ""}${engine.kind.label} · ${st.videoWidth}×${st.videoHeight}", fontSize = 12.sp, color = TextSecondary, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         GlassIconButton(onClick = { switchEngine(); touch++ }, active = kind == EngineKind.VLC, size = 44.dp, contentDescription = "Switch playback engine") {
                             EngineGlyph(22.dp, if (kind == EngineKind.VLC) Ink else Color.White)
